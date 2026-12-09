@@ -4,6 +4,7 @@
 #     Hexic HD.exe                the launcher: the only program to open
 #     README.txt
 #     licenses\
+#     recomplauncher.json         RecompLauncher's manifest (packaging\recomplauncher.json)
 #     resources\
 #       runtime\                  the game (hexic_hd.exe, rexruntime.dll,
 #                                 rexgpu-xenos.dll, VC++ runtime DLLs) and version.txt
@@ -182,6 +183,11 @@ $readme = $readme -replace "`r?`n", "`r`n"  # Notepad-friendly line endings
 [System.IO.File]::WriteAllText((Join-Path $stageRoot "README.txt"), $readme, (New-Object System.Text.UTF8Encoding($false)))
 Get-ChildItem -LiteralPath (Join-Path $packagingRoot "licenses") -File |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $licensesStage }
+# RecompLauncher's manifest, beside the launcher at the top of the release
+# folder, as its guide asks (and as Perfect Dark ships it). Checked as JSON.
+$rlManifest = Join-Path $packagingRoot "recomplauncher.json"
+$null = [System.IO.File]::ReadAllText($rlManifest) | ConvertFrom-Json
+Copy-Item -LiteralPath $rlManifest -Destination $stageRoot
 
 # resources\runtime: the game and its DLLs, and the version. The game reads its
 # data from resources\assets and resources\userdata (the launcher carries the
@@ -193,12 +199,12 @@ foreach ($file in $vcRuntimeFiles) { Copy-Item -LiteralPath (Join-Path $VcRedist
 # --- 4. Audit: nothing from the game package, no debug output, no user state -
 $staged = @(Get-ChildItem -LiteralPath $stageRoot -Recurse -Force)
 foreach ($item in @(Get-ChildItem -LiteralPath $stageRoot -Force)) {
-    if (@($launcherName, "README.txt", "licenses", "resources") -notcontains $item.Name) {
+    if (@($launcherName, "README.txt", "licenses", "recomplauncher.json", "resources") -notcontains $item.Name) {
         throw "Unexpected item in the release root: $($item.Name)"
     }
 }
-if (@(Get-ChildItem -LiteralPath $stageRoot -Force).Count -ne 4) {
-    throw "The release root must hold exactly: $launcherName, README.txt, licenses, resources."
+if (@(Get-ChildItem -LiteralPath $stageRoot -Force).Count -ne 5) {
+    throw "The release root must hold exactly: $launcherName, README.txt, licenses, recomplauncher.json, resources."
 }
 foreach ($item in @(Get-ChildItem -LiteralPath (Join-Path $stageRoot "resources") -Force)) {
     if ($item.Name -ne "runtime") { throw "Unexpected item in resources: $($item.Name)" }
@@ -288,6 +294,6 @@ Write-Host "Root:     $(@(Get-ChildItem -LiteralPath $stageRoot | ForEach-Object
 Write-Host "Runtime:  $(@(Get-ChildItem -LiteralPath $runtimeStage -File -Recurse).Count) files in resources\runtime"
 Write-Host "GPU ABI:  $gpuPluginAbi"
 Write-Host "VC++ CRT: $VcRedistDir"
-Write-Host "Audit:    root holds only the 4 expected items; no forbidden items; $assetComparisons same-size game files compared, none identical"
+Write-Host "Audit:    root holds only the 5 expected items; no forbidden items; $assetComparisons same-size game files compared, none identical"
 Write-Host ("Size:     {0:N2} MB uncompressed; {1:N2} MB ZIP" -f ($releaseSize / 1MB), ($zip.Length / 1MB))
 Write-Host "SHA256:   $zipSha  ($shaPath)"

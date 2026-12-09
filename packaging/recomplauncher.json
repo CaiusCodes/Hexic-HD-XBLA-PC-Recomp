@@ -1,0 +1,168 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Hexic HD XBLA PC Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Hexic HD Xbox LIVE Arcade package (title 584107D1, version 2.0.1884.0): the file in 584107D1\\000D0000\\ named 584107D1..., a folder that holds it, or a folder with the package's files extracted (default.xex at the top).",
+      "formats": [
+        { "type": "file" },
+        { "type": "folder" }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["Hexic HD.exe"],
+    "args": ["--setup", "--unattended", "--package={input:game}"],
+    "label": "Importing the game data from your package",
+    "done": [
+      "{install}/resources/assets/.hexic-import-ok",
+      "{install}/resources/assets/default.xex"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["resources/runtime/hexic_hd.exe"]
+  },
+  "config": [
+    {
+      "format": "toml",
+      "file": [
+        { "path": "{install}/resources/userdata/hexic_hd.toml" }
+      ]
+    }
+  ],
+  "groups": [
+    { "id": "Display" },
+    { "id": "Graphics" },
+    { "id": "Game" }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Display mode",
+      "group": "Display",
+      "choices": [
+        { "label": "Windowed", "set": { "fullscreen": "false" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } }
+      ],
+      "defaults": { "fullscreen": "false" }
+    },
+    {
+      "id": "window_size",
+      "label": "Window size",
+      "help": "From 1920 x 1080 up, the game draws its own 1080p picture.",
+      "group": "Display",
+      "choices": [
+        { "label": "1280 x 720", "set": { "video_mode_width": "1280", "video_mode_height": "720" } },
+        { "label": "1920 x 1080", "set": { "video_mode_width": "1920", "video_mode_height": "1080" } },
+        { "label": "2560 x 1440", "set": { "video_mode_width": "2560", "video_mode_height": "1440" } },
+        { "label": "3840 x 2160", "set": { "video_mode_width": "3840", "video_mode_height": "2160" } }
+      ],
+      "defaults": { "video_mode_width": "1280", "video_mode_height": "720" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "help": "The game always runs at 60 fps. On: no tearing.",
+      "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "false" } },
+        { "label": "On", "set": { "show_fps": "true" } }
+      ],
+      "defaults": { "show_fps": "false" }
+    },
+    {
+      "id": "render_scale",
+      "label": "Render Scale",
+      "help": "How sharply the game is drawn: 1, 2 or 3 times the size in each direction.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "1x", "set": { "resolution_scale": "1" } },
+        { "label": "2x", "set": { "resolution_scale": "2" } },
+        { "label": "3x", "set": { "resolution_scale": "3" } }
+      ],
+      "defaults": { "resolution_scale": "1" }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "swap_post_effect": "\"none\"" } },
+        { "label": "FXAA", "set": { "swap_post_effect": "\"fxaa\"" } },
+        { "label": "FXAA Extreme", "set": { "swap_post_effect": "\"fxaa_extreme\"" } }
+      ],
+      "defaults": { "swap_post_effect": "\"none\"" }
+    },
+    {
+      "id": "upscaling",
+      "label": "Upscaling",
+      "help": "AMD FSR 1 sharpens the picture when the window is bigger than 1280 x 720.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "present_effect": "\"bilinear\"" } },
+        { "label": "FSR", "set": { "present_effect": "\"fsr\"" } }
+      ],
+      "defaults": { "present_effect": "\"bilinear\"" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "help": "Automatic uses DirectX 12 on NVIDIA and Vulkan on AMD and Intel. If the chosen one cannot start, the game uses the other.",
+      "group": "Graphics",
+      "choices": [
+        { "label": "Automatic", "set": { "gpu": "\"auto\"" } },
+        { "label": "DirectX 12", "set": { "gpu": "\"d3d12\"" } },
+        { "label": "Vulkan", "set": { "gpu": "\"vulkan\"" } }
+      ],
+      "defaults": { "gpu": "\"auto\"" }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "help": "The game's text. Automatic follows the Windows display language.",
+      "group": "Game",
+      "choices": [
+        { "label": "Automatic", "set": { "hexic_language": "\"auto\"" } },
+        { "label": "English", "set": { "hexic_language": "\"en\"" } },
+        { "label": "Deutsch", "set": { "hexic_language": "\"de\"" } },
+        { "label": "Español", "set": { "hexic_language": "\"es\"" } },
+        { "label": "Français", "set": { "hexic_language": "\"fr\"" } },
+        { "label": "Italiano", "set": { "hexic_language": "\"it\"" } },
+        { "label": "Português", "set": { "hexic_language": "\"pt\"" } },
+        { "label": "Japanese", "set": { "hexic_language": "\"ja\"" } },
+        { "label": "Korean", "set": { "hexic_language": "\"ko\"" } },
+        { "label": "Chinese (Traditional)", "set": { "hexic_language": "\"zh\"" } }
+      ],
+      "defaults": { "hexic_language": "\"auto\"" }
+    }
+  ],
+  "saves": [
+    "{install}/resources/userdata/584107D1",
+    "{install}/resources/userdata/leaderboards",
+    "{install}/resources/userdata/hexic_hd.toml"
+  ],
+  "folders": {
+    "saves": [ { "path": "{install}/resources/userdata" } ],
+    "logs": [ { "path": "{install}/resources/runtime/logs" } ]
+  },
+  "looks": {
+    "allowed": false,
+    "reason": "Not tested with this port's renderer yet. The game has its own Anti-aliasing and FSR settings under Settings > Graphics."
+  },
+  "system": {
+    "windows": { "version": "10" }
+  }
+}
