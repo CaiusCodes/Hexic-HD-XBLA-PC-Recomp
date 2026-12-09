@@ -29,7 +29,8 @@ Like the recomp and want to support future projects? You can tip me on
 2. Run `Hexic HD.exe`.
 3. Select your Hexic HD XBLA package using **Browse package**, drag it onto the window, or
    place it alongside the executable (or in a `Game Package` folder) for automatic
-   detection.
+   detection. A folder with the package's files already extracted (`default.xex` at the
+   top) works too: drag the folder onto the window, or pick its `default.xex`.
 4. Choose your options: fullscreen, desktop shortcut, an optional folder of your own for
    saves and settings, and the language.
 5. Click **Play**.

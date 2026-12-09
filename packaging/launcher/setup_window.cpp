@@ -668,7 +668,10 @@ void SetupWindow::Paint(HDC dc) {
         Pen ring(Hex(pal::Violet, 200), 1.4f);
         g.DrawPath(&ring, &hex);
         const Source& s = candidates_[i];
-        const std::wstring text = (s.kind == SourceKind::PreviousInstall ? L"Previous install  " : L"") + s.path.wstring();
+        const std::wstring text = (s.kind == SourceKind::PreviousInstall ? L"Previous install  "
+                                   : s.kind == SourceKind::Extracted     ? L"Extracted folder  "
+                                                                         : L"") +
+                                  s.path.wstring();
         PaintText(g, text, small_.get(), pal::Ink, RectF(r.x + 32, r.y + 5, r.w - 128, 22), StringAlignmentNear, false, true);
         PaintText(g, FormatMB(s.bytes), small_.get(), pal::Muted, RectF(r.x + r.w - 92, r.y + 5, 86, 22), StringAlignmentFar);
       }
@@ -871,7 +874,7 @@ void SetupWindow::Browse() {
   DWORD flags = 0;
   dialog->GetOptions(&flags);
   dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_DONTADDTORECENT);
-  dialog->SetTitle(L"Select your Hexic HD Xbox 360 package");
+  dialog->SetTitle(L"Select your Hexic HD Xbox 360 package, or default.xex in an extracted folder");
   COMDLG_FILTERSPEC filter = {L"Xbox 360 package (any file)", L"*.*"};
   dialog->SetFileTypes(1, &filter);
   IShellItem* folder = nullptr;
@@ -964,7 +967,10 @@ void SetupWindow::StartImport(Source source) {
   heading_ = L"Importing your game data";
   hint_ = L"Your package is only read, never changed. Nothing leaves this folder.";
   status_ = L"Hexic HD  " + std::wstring(kDot) + L"  " +
-            (source.kind == SourceKind::PreviousInstall ? L"previous install" : L"Xbox LIVE Arcade package") + L"  " + kDot +
+            (source.kind == SourceKind::PreviousInstall ? L"previous install"
+             : source.kind == SourceKind::Extracted     ? L"extracted game folder"
+                                                        : L"Xbox LIVE Arcade package") +
+            L"  " + kDot +
             L"  " + FormatMB(source.bytes);
   status_color_ = pal::Ok;
   phase_ = L"PREPARING";

@@ -39,6 +39,10 @@ FIRST-TIME SETUP
    or click "Browse package". Setup checks it first and tells you if it is
    the wrong file or an unsupported version; the import starts as soon as it
    is accepted. You can cancel it at any time.
+   A folder with the package's files already extracted (default.xex, g.xml
+   and the rest at the top of the folder) works too: drag the folder onto
+   the window, choose its default.xex with "Browse package", or name it
+   "Game Package" beside "Hexic HD.exe".
 4. Tick any extras you want (all optional, all off unless ticked):
      Start in fullscreen, Create desktop shortcut, and Keep saves and
      settings in another folder ("Choose folder" picks it; see PORTABLE DATA).
@@ -173,6 +177,7 @@ Everything stays inside the extracted "Hexic HD PC" folder:
 
   Hexic HD.exe                Open this to play (and to set up the first time)
   README.txt, licenses\       This file and the third-party notices
+  recomplauncher.json         Lets RecompLauncher set up and start the game
   resources\
     runtime\                  The game program and its DLLs
       logs\                   Game and setup logs

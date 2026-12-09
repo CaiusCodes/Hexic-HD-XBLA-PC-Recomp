@@ -60,11 +60,13 @@ void RecoverInterruptedSwap(const Paths& p);
 bool GameRunning(const Paths& p);
 
 // -------------------------------------------------------------- sources --
-enum class SourceKind { Package, PreviousInstall };
+// Extracted: the package's files copied out by hand (default.xex, g.xml and
+// arcadeinfo.xml at the top of the folder), e.g. with Velocity.
+enum class SourceKind { Package, PreviousInstall, Extracted };
 struct Source {
   SourceKind kind = SourceKind::Package;
-  fs::path path;        // the package file, or a previous install's Game folder
-  uint64_t bytes = 0;   // package size, or the size of the previous install's assets
+  fs::path path;        // the package file, a previous install's Game folder, or the extracted folder
+  uint64_t bytes = 0;   // package size, or the size of the game files to copy
 };
 std::wstring Describe(const Source& s);  // one line for the window
 
@@ -74,6 +76,8 @@ bool CheckPackageHeader(const fs::path& file, std::wstring* why, uint64_t* bytes
 // A previous release's Game folder (or a release folder holding one, or the
 // flat folder of the earliest portable builds) with the game data in it.
 bool CheckPreviousInstall(const fs::path& folder, fs::path* game_dir, uint64_t* bytes);
+// True when every required game file is at the top of the folder (an extracted package).
+bool IsExtractedFolder(const fs::path& folder);
 
 // What a file or folder the player chose (or dropped) contains. Folders are
 // searched a few levels deep. Returns the usable sources; *why explains an

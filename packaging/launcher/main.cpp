@@ -99,6 +99,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       unattended = true;
     } else if (arg == L"--package" && i + 1 < argc) {
       options.package = argv[++i];
+    } else if (arg.rfind(L"--package=", 0) == 0) {  // one-argument form (RecompLauncher's {input:game})
+      options.package = arg.substr(10);
     } else if (arg == L"--extras" && i + 1 < argc) {
       extras = argv[++i];
     } else if (arg == L"--saves-folder" && i + 1 < argc) {
