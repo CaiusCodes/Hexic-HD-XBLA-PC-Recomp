@@ -1212,6 +1212,16 @@ class HexicHdApp : public rex::ReXApp {
   static inline std::atomic<int> test_dialog_moves_{0};
   static inline std::atomic<bool> test_dialog_press_{false}, test_dialog_back_{false};
 
+  // RecompLauncher started the game. It installs every release itself and keeps
+  // track of the files, so the game neither looks for updates nor installs any.
+  static bool ManagedByRecompLauncher() {
+    static const bool managed = [] {
+      const char* value = std::getenv("RECOMPLAUNCHER");
+      return value && std::strcmp(value, "1") == 0;
+    }();
+    return managed;
+  }
+
   static UpdateStatus CurrentUpdateStatus() {
     std::lock_guard<std::mutex> lock(update_mutex_);
     return update_status_;
@@ -1291,7 +1301,7 @@ class HexicHdApp : public rex::ReXApp {
   }
 
   void OpenUpdateDialog() {
-    if (!imgui_drawer_) return;
+    if (!imgui_drawer_ || ManagedByRecompLauncher()) return;
     StartUpdateCheck();
     imgui_drawer_->AddDialog(new HexicUpdateDialog(imgui_drawer_, this));
   }
@@ -1815,7 +1825,10 @@ inline std::string HexicSettingsDialog::Help(int item) {
                  ? std::string("The game's text. Auto: ") + hexic_language::Effective().name + " (your Windows language)"
                  : "The game's text. These Settings stay in English";
     case kRowControls: return "Change the key for every controller button";
-    case kRowUpdates: return "Asks GitHub for a newer version. Nothing is checked unless you ask";
+    case kRowUpdates:
+      return HexicHdApp::ManagedByRecompLauncher()
+                 ? "RecompLauncher keeps this up to date"
+                 : "Asks GitHub for a newer version. Nothing is checked unless you ask";
     default: return "";
   }
 }
@@ -1830,7 +1843,7 @@ inline void HexicSettingsDialog::SelectCategory(Category category) {
 inline void HexicSettingsDialog::Activate(int item) {
   if (item == kRowPlayerName) {
     app_->OpenNameEntry();
-  } else if (item == kRowUpdates) {
+  } else if (item == kRowUpdates && !HexicHdApp::ManagedByRecompLauncher()) {
     app_->OpenUpdateDialog();
   } else {
     return;
@@ -1960,7 +1973,7 @@ inline void HexicSettingsDialog::OnDraw(ImGuiIO& io) {
         std::string value = item == kRowPlayerName ? HexicHdApp::PlayerName()
                             : item == kRowUpdates  ? std::string("v") + HEXIC_VERSION
                                                    : std::string("Customize");
-        value += "   >";
+        if (item != kRowUpdates || !HexicHdApp::ManagedByRecompLauncher()) value += "   >";
         Text(dl, font, 19.0f, ImVec2(right_x - Width(font, 19.0f, value.c_str()), text_y),
              focused ? kInk : kMuted, value.c_str());
         if (row_hovered && click) Activate(item);
