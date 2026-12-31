@@ -42,6 +42,10 @@ Like the recomp and want to support future projects? You can tip me on
 After setup, simply run `Hexic HD.exe` to play. Your original game package is no longer
 needed.
 
+**With RecompLauncher:** the game is also on
+[RecompLauncher](https://recomplauncher.com/game/hexic-hd-xbla-pc-recomp), which installs it, asks
+for your package, and keeps it up to date.
+
 **To reopen setup:** run `Hexic HD.exe --setup`.
 
 The installation is portable, with imported game files, saves and settings stored inside
@@ -74,7 +78,7 @@ the game folder.
 - Full **keyboard** support with rebindable keys
 - **Xbox, PlayStation, Nintendo Switch and Steam Deck controllers**, each with its own button
   icons and names on screen
-- **Hot-swapping:** button prompts switch between keycaps and controller buttons as soon as
+- **Hot-swapping:** button icons switch between keycaps and controller buttons as soon as
   you change device
 - **Pauses by itself** when you switch to another window mid-game; **Alt+Enter** toggles
   fullscreen
@@ -82,7 +86,8 @@ the game folder.
 - **Nine languages:** English, German, Spanish, French, Italian, Portuguese, Japanese,
   Korean and Traditional Chinese, from the game's own translations (Auto follows your
   Windows language)
-- Player name of your choice, shown on High Scores, typed on the keyboard or with a controller on the on-screen keys
+- Player name of your choice, shown on High Scores, typed on the keyboard or with a
+  controller on the on-screen keys
 - Built-in update checker
 - Portable installation with local saves and settings, or a saves folder of your choice
 
@@ -116,7 +121,7 @@ is always the console's A (Cross on PlayStation, B on Nintendo).
 
 Check for new versions through **Settings → Updates → Check for Updates**.
 
-Installed through RecompLauncher? It keeps the game up to date itself, so this check is off there.
+If you play through RecompLauncher, it keeps the game up to date itself and this check is off.
 
 Updates are downloaded, checked and installed without affecting your imported game files,
 saves or settings.
@@ -128,6 +133,8 @@ with it. Older installations using a separate Setup and `Game` folder can also b
 ## Known Limitations
 
 - Windows only.
+- The wording on the title screen and in the tutorial (for example "Press A" or "Press Cross")
+  is chosen when the game starts; the button icons follow the device in use.
 - Only the supported Hexic HD XBLA build (Title ID `584107D1`, version 2.0.1884.0) is
   accepted.
 - Windows SmartScreen may warn about the unsigned executable.
