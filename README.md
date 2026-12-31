@@ -70,7 +70,8 @@ the game folder.
 - **Mouse support:** point at a menu item and click it; in a game, the highlighted pieces
   follow the pointer and the mouse buttons rotate them
 - Full **keyboard** support with rebindable keys
-- **Xbox controller** support
+- **Xbox, PlayStation, Nintendo Switch and Steam Deck controllers**, each with its own button
+  icons and names on screen
 - **Hot-swapping:** button prompts switch between keycaps and controller buttons as soon as
   you change device
 - **Pauses by itself** when you switch to another window mid-game; **Alt+Enter** toggles
@@ -106,11 +107,14 @@ Marathon, Timed and Survival scores on this PC.
 
 Keys can be customised under **Settings → Controls**.
 
-Xbox controllers use the original console controls.
+Controllers use the original console controls. Buttons go by position: the bottom face button
+is always the console's A (Cross on PlayStation, B on Nintendo).
 
 ## Updates
 
 Check for new versions through **Settings → Updates → Check for Updates**.
+
+Installed through RecompLauncher? It keeps the game up to date itself, so this check is off there.
 
 Updates are downloaded, checked and installed without affecting your imported game files,
 saves or settings.
@@ -148,6 +152,7 @@ This project builds upon the work of:
   project.
 - [Velocity](https://github.com/hetelek/Velocity) – Xbox 360 package handling, from which
   the launcher's package reader is derived.
+- [Kenney](https://kenney.nl) – Input Prompts, the controller button icons (CC0).
 - SDL, Dear ImGui, FFmpeg and the other open-source components listed in
   [packaging/licenses](packaging/licenses).
 

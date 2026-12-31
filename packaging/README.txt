@@ -120,6 +120,9 @@ README.txt, licenses\ and resources\runtime\. Your imported game data
 (resources\assets) and your saves, high scores and settings
 (resources\userdata) are never touched. If anything goes wrong, every file is
 put back as it was and the game is left unchanged. Then the game starts again.
+Started from RecompLauncher, this check is off: RecompLauncher keeps the game
+up to date.
+
 HIGH SCORES
 -----------
 
@@ -133,8 +136,12 @@ scores already recorded.
 CONTROLS
 --------
 
-Keyboard and an Xbox controller both work, at the same time. Each key stands
-in for a controller input. The defaults:
+Keyboard and controller both work, at the same time. Xbox, PlayStation,
+Nintendo Switch and Steam Deck controllers show their own button icons and
+names. Buttons go by position: the bottom face button is the console's A
+(Cross on PlayStation, B on Nintendo). The wording on the title screen and in
+the tutorial is chosen when the game starts. Each key stands in for a
+controller input. The defaults:
   Move                        Arrow keys (D-pad) or W A S D (left stick)
   Rotate clockwise, select    E, Space or Enter (A); left click in a game
   Rotate counter-clockwise    Q (X); right click in a game
