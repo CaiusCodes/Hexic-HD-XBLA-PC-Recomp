@@ -18,7 +18,9 @@ set(HEXICHD_SOURCES
 if(WIN32)
     # Window and taskbar icon (src/hexic_hd.rc -> packaging/hexic_hd.ico).
     enable_language(RC)
-    list(APPEND HEXICHD_SOURCES src/hexic_hd.rc)
+    # The manifest makes UTF-8 the process's code page, so the game runs from
+    # folders with any characters in their names.
+    list(APPEND HEXICHD_SOURCES src/hexic_hd.rc src/hexic_hd.manifest)
     add_executable(hexic_hd WIN32 ${HEXICHD_SOURCES})
 else()
     add_executable(hexic_hd ${HEXICHD_SOURCES})
