@@ -485,6 +485,51 @@ bool IsInstalled(const Paths& p, std::wstring* missing) {
   return true;
 }
 
+namespace {
+int CountGameFiles(const fs::path& assets) {
+  int files = 0;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code type_ec;
+    if (it->is_regular_file(type_ec) && it->path().filename() != kMarkerName) ++files;
+  }
+  return files;
+}
+
+std::string MarkerText(const std::string& source, int files) {
+  return "version = " + Narrow(kVersion) + "\nsource = " + source + "\ndefault_xex_sha256 = " + kXexSha256 +
+         "\nfiles = " + std::to_string(files) + "\n";
+}
+}  // namespace
+
+bool GameDataReady(const Paths& p, const std::wstring* source) {
+  std::wstring missing;
+  std::string marker;
+  if (!IsInstalled(p, &missing) || !ReadAll(p.assets / kMarkerName, &marker)) return false;
+  auto field = [&](const std::string& name) {
+    for (const std::string& line : SplitLines(marker)) {
+      if (line.rfind(name + " = ", 0) == 0) return line.substr(name.size() + 3);
+    }
+    return std::string();
+  };
+  const std::string from = field("source");
+  if (source && from != Narrow(*source)) return false;
+  const int files = CountGameFiles(p.assets);
+  if (files < atoi(field("files").c_str())) return false;  // (0.9a and earlier wrote no count)
+  if (HashFile(p.assets / L"default.xex") != kXexSha256) return false;
+  if (field("version") != Narrow(kVersion)) {
+    for (const std::wstring& line : PatchPcMenus(p.assets)) Log(line);
+    WriteAll(p.assets / kMarkerName, MarkerText(from, files));
+  }
+  return true;
+}
+
+bool ManagedByRecompLauncher() {
+  wchar_t value[8] = {};
+  return GetEnvironmentVariableW(L"RECOMPLAUNCHER", value, 8) == 1 && value[0] == L'1';
+}
+
 void RecoverInterruptedSwap(const Paths& p) {
   if (!DirExists(p.previous)) return;
   if (!FileExists(p.assets / kMarkerName) && FileExists(p.previous / kMarkerName)) {
@@ -743,6 +788,10 @@ ImportResult Import(const Paths& p, const Source& source, const fs::path& saves_
     Log(L"FAILED: " + message);
     return result;
   };
+  auto refuse = [&](const std::wstring& message) {
+    result.wrong_source = true;
+    return fail(message);
+  };
   Log(std::wstring(L"Import ") + kVersion + L" from " + Describe(source));
 
   for (const wchar_t* name : kRuntimeFiles) {
@@ -790,12 +839,12 @@ ImportResult Import(const Paths& p, const Source& source, const fs::path& saves_
   if (source.kind == SourceKind::Package) {
     std::wstring why;
     uint64_t bytes = 0;
-    if (!CheckPackageHeader(source.path, &why, &bytes)) return fail(why);
+    if (!CheckPackageHeader(source.path, &why, &bytes)) return refuse(why);
     package = std::make_unique<stfs::Package>();
-    if (!package->Open(source.path.wstring(), &why)) return fail(why);
+    if (!package->Open(source.path.wstring(), &why)) return refuse(why);
     for (const wchar_t* name : kRequiredGameFiles) {
       if (!package->Find(name))
-        return fail(L"This package does not contain " + std::wstring(name) + L". It may be damaged or incomplete.");
+        return refuse(L"This package does not contain " + std::wstring(name) + L". It may be damaged or incomplete.");
     }
     Sha256 sha;
     std::vector<uint8_t> head;  // the first 64 KB, for the version in its header
@@ -806,24 +855,24 @@ ImportResult Import(const Paths& p, const Source& source, const fs::path& saves_
                          return true;
                        },
                        &why))
-      return fail(why);
+      return refuse(why);
     const std::string hash = sha.Hex();
     const std::wstring version = XexVersion(head);
     Log(L"default.xex SHA-256 " + Widen(hash) + L", version " + (version.empty() ? L"unknown" : version));
-    if (hash != kXexSha256) return fail(WrongBuildMessage(version, L"This package"));
+    if (hash != kXexSha256) return refuse(WrongBuildMessage(version, L"This package"));
     total = package->total_file_bytes();
     for (const stfs::Entry& e : package->entries()) total_files += e.directory ? 0 : 1;
   } else {
     for (const wchar_t* name : kRequiredGameFiles) {
       if (!FileExists(previous_assets / name))
-        return fail(std::wstring(from_name) + L" is missing " + std::wstring(name) +
+        return refuse(std::wstring(from_name) + L" is missing " + std::wstring(name) +
                     L". Choose your Xbox 360 package instead.");
     }
     const std::string hash = HashFile(previous_assets / L"default.xex");
     const std::wstring version = XexVersion(ReadPrefix(previous_assets / L"default.xex", 0x10000));
     Log(std::wstring(extracted ? L"extracted" : L"previous") + L" default.xex SHA-256 " + Widen(hash) + L", version " +
         (version.empty() ? L"unknown" : version));
-    if (hash != kXexSha256) return fail(WrongBuildMessage(version, from_name));
+    if (hash != kXexSha256) return refuse(WrongBuildMessage(version, from_name));
     for (fs::recursive_directory_iterator it(previous_assets, fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
       std::error_code type_ec;
@@ -888,7 +937,7 @@ ImportResult Import(const Paths& p, const Source& source, const fs::path& saves_
       flush();
       CloseHandle(out);
       if (cancel.load()) return cancelled();
-      if (!read_ok) return fail(why.empty() ? L"Could not unpack " + entry.path + L"." : why);
+      if (!read_ok && write_ok) return refuse(why.empty() ? L"Could not unpack " + entry.path + L"." : why);
       if (!write_ok) return fail(L"Could not write " + target.wstring() + L". Is the disk full?");
       ++files;
     }
@@ -919,8 +968,7 @@ ImportResult Import(const Paths& p, const Source& source, const fs::path& saves_
   for (const std::wstring& line : PatchPcMenus(p.staging)) Log(line);
 
   // 5. The marker goes in last, so only a complete copy is ever "installed".
-  const std::string marker = "version = " + Narrow(kVersion) + "\nsource = " + Narrow(Describe(source)) +
-                             "\ndefault_xex_sha256 = " + kXexSha256 + "\n";
+  const std::string marker = MarkerText(Narrow(Describe(source)), CountGameFiles(p.staging));
   if (!WriteAll(p.staging / kMarkerName, marker)) return fail(L"Could not write to resources\\.import.");
   if (cancel.load()) return cancelled();
 

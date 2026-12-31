@@ -52,6 +52,13 @@ void Log(const std::wstring& line);
 // Cheap checks only (no hashing): the runtime files and a finished import.
 // *missing names the first missing file.
 bool IsInstalled(const Paths& p, std::wstring* missing);
+// Whether the imported game data is whole and the right build, so nothing needs
+// importing (a slower look than IsInstalled: default.xex is hashed and the files
+// counted). After an update it first brings the menus' PC wording up to date.
+// source: when given, the data must have come from there (Describe).
+bool GameDataReady(const Paths& p, const std::wstring* source);
+// RecompLauncher started this copy, and installs its updates itself.
+bool ManagedByRecompLauncher();
 // Puts back resources\assets from .assets-previous if an import was cut off
 // in the middle of swapping the folders. Safe to call any time.
 void RecoverInterruptedSwap(const Paths& p);
@@ -95,6 +102,7 @@ using Report = std::function<void(int percent, const std::wstring& phase, const 
 struct ImportResult {
   bool ok = false;
   bool cancelled = false;
+  bool wrong_source = false;  // the chosen file or folder is not one this port can use
   std::wstring message;    // why it failed
   std::wstring migrated;   // what was carried over from a previous install
 };

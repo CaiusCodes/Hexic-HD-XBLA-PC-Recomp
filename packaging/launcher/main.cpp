@@ -16,6 +16,12 @@
 //   (--saves-folder: saves and settings in that folder instead of resources\userdata;
 //    --language: auto, en, de, es, fr, it, pt, ja, ko or zh, the game's text)
 //   Exit code 0 imported, 1 failed, 2 several packages found (pass --package), 3 none found.
+//   Without --package, a copy whose game data is already whole is left as it is (exit code 0).
+//
+// RecompLauncher (recomplauncher.json) sets up a copy that way too. Its progress and reasons go
+// to standard output as the launcher's docs ask: "progress 0.4 text", "wrong-input game reason",
+// and, last, the reason in plain words. With RECOMPLAUNCHER=1 it installs updates itself, so
+// --update does nothing, and a copy already imported from the same --package is not imported again.
 //
 // Any other arguments are passed on to the game.
 //
@@ -38,25 +44,69 @@ namespace {
 
 using namespace hexic;
 
+// A line on standard output, when there is one (a GUI program has it only when
+// the program that started it asks for it).
+void Say(const std::wstring& line) {
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (!out || out == INVALID_HANDLE_VALUE) return;
+  const std::string text = Narrow(line) + "\n";
+  DWORD written = 0;
+  WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+}
+
+void SayProgress(int percent, const std::wstring& text) {
+  wchar_t number[16];
+  swprintf(number, 16, L"%d.%02d", percent / 100, percent % 100);
+  Say(std::wstring(L"progress ") + number + L" " + text);
+}
+
 int RunUnattended(Paths& p, const SetupOptions& options, const std::wstring& extras, const fs::path& saves_folder,
                   const std::string& language) {
   Log(L"Unattended setup");
-  std::vector<Source> found;
-  std::wstring why;
-  if (!options.package.empty()) {
-    found = SourcesIn(options.package, &why);
-  } else {
-    found = DetectSources(p);
-    why = L"no package found";
+  // One number while only looking: the launcher opens its window when it moves.
+  SayProgress(1, L"Checking your game data");
+  const bool chosen = !options.package.empty();
+  bool ready = !chosen && GameDataReady(p, nullptr);
+  if (!ready) {
+    std::vector<Source> found;
+    std::wstring why;
+    if (chosen) {
+      found = SourcesIn(options.package, &why);
+    } else {
+      found = DetectSources(p);
+      why = L"No Hexic HD package was found. Choose your Xbox 360 Hexic HD package.";
+    }
+    if (found.size() != 1) {
+      if (!found.empty()) why = L"There are several Hexic HD copies in that folder. Choose the one to use.";
+      Log(L"Unattended: " + why + L" (" + std::to_wstring(found.size()) + L" found)");
+      Say(chosen ? L"wrong-input game " + why : why);
+      return found.empty() ? 3 : 2;
+    }
+    const std::wstring source = Describe(found[0]);
+    ready = ManagedByRecompLauncher() && GameDataReady(p, &source);
+    if (!ready) {
+      std::atomic<bool> cancel{false};
+      const fs::path saves_from =
+          found[0].kind == SourceKind::PreviousInstall ? found[0].path : FindPreviousInstall(p);
+      int last = 0;
+      const ImportResult result =
+          Import(p, found[0], saves_from, cancel, [&](int percent, const std::wstring& phase, const std::wstring&) {
+            if (percent == last) return;
+            last = percent;
+            std::wstring text = phase;  // "IMPORTING YOUR GAME DATA" -> "Importing your game data"
+            for (size_t i = 1; i < text.size(); ++i) text[i] = static_cast<wchar_t>(towlower(text[i]));
+            SayProgress(percent, percent >= 100 ? L"Ready to play" : text);
+          });
+      if (!result.ok) {
+        Say(result.wrong_source ? L"wrong-input game " + result.message : result.message);
+        return 1;
+      }
+    }
   }
-  if (found.size() != 1) {
-    Log(L"Unattended: " + (found.empty() ? why : std::to_wstring(found.size()) + L" candidates, pass --package"));
-    return found.empty() ? 3 : 2;
+  if (ready) {
+    Log(L"Unattended: the game data is already imported.");
+    SayProgress(100, L"Already built");
   }
-  std::atomic<bool> cancel{false};
-  const fs::path saves_from = found[0].kind == SourceKind::PreviousInstall ? found[0].path : FindPreviousInstall(p);
-  ImportResult result = Import(p, found[0], saves_from, cancel, nullptr);
-  if (!result.ok) return 1;
   Extras want;
   want.fullscreen = extras.find(L"fullscreen") != std::wstring::npos;
   want.shortcut = extras.find(L"shortcut") != std::wstring::npos;
@@ -67,12 +117,16 @@ int RunUnattended(Paths& p, const SetupOptions& options, const std::wstring& ext
     std::wstring message;
     const bool ok = SetUserDataLocation(p, saves_folder, &message);
     Log(L"Unattended: " + message);
-    if (!ok) return 1;
+    if (!ok) {
+      Say(message);
+      return 1;
+    }
   }
   if (!language.empty()) {
     const int index = LanguageIndex(language);
     if (index < 0 || !SetLanguage(p, index)) {
       Log(L"Unattended: unknown language " + Widen(language));
+      Say(L"Unknown language: " + Widen(language));
       return 1;
     }
   }
@@ -121,6 +175,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   // A cut-off import is put right (or tidied up) before anything looks at the
   // folders. This is one directory check when nothing was cut off.
   LogTo(p.logs);
+  if (update && ManagedByRecompLauncher()) {
+    Log(L"--update ignored: RecompLauncher keeps this copy up to date.");
+    update = false;
+  }
   RecoverInterruptedSwap(p);
   // The same for an update cut off half-way (and the previous launcher's exe,
   // left behind by an update because it was running).
@@ -169,6 +227,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (mutex_name.size() > 250) mutex_name.resize(250);
   HANDLE mutex = CreateMutexW(nullptr, TRUE, mutex_name.c_str());
   if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (unattended) {  // it did nothing, so it must not say it did
+      Say(L"Hexic HD's setup is already open for this folder. Close it, then try again.");
+      CloseHandle(mutex);
+      CoUninitialize();
+      return 1;
+    }
     if (HWND other = FindWindowW(L"HexicHDSetup", nullptr)) {
       ShowWindow(other, SW_RESTORE);
       SetForegroundWindow(other);
