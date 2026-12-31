@@ -1,3 +1,42 @@
+diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
+index f8949ca..29380f8 100644
+--- a/include/rex/audio/sdl/sdl_audio_driver.h
++++ b/include/rex/audio/sdl/sdl_audio_driver.h
+@@ -11,9 +11,11 @@
+ 
+ #pragma once
+ 
++#include <condition_variable>
+ #include <mutex>
+ #include <queue>
+ #include <stack>
++#include <thread>
+ 
+ #include <rex/audio/audio_driver.h>
+ #include <rex/thread.h>
+@@ -35,6 +37,11 @@ class SDLAudioDriver : public AudioDriver {
+   static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
+                           int total_amount);
+ 
++  bool OpenDevice();
++  void CloseDevice();
++  // Takes the frames without a device (Initialize found none).
++  void SilentThreadMain();
++
+   rex::thread::Semaphore* semaphore_ = nullptr;
+ 
+   SDL_AudioStream* sdl_stream_ = nullptr;
+@@ -49,6 +56,10 @@ class SDLAudioDriver : public AudioDriver {
+   std::queue<float*> frames_queued_ = {};
+   std::stack<float*> frames_unused_ = {};
+   std::mutex frames_mutex_ = {};
++
++  std::thread silent_thread_;
++  std::condition_variable silent_wake_;
++  bool silent_running_ = false;  // under frames_mutex_
+ };
+ 
+ }  // namespace rex::audio::sdl
 diff --git a/include/rex/diag_timing.h b/include/rex/diag_timing.h
 new file mode 100644
 index 0000000..03a10d5
@@ -263,10 +302,20 @@ index b05df6a..4639c9fd 100644
    std::vector<std::pair<uint32_t, uint32_t>> trace_download_ranges_;
    uint32_t trace_download_page_count_ = 0;
 diff --git a/include/rex/input/input_driver.h b/include/rex/input/input_driver.h
-index b579ef4..f94078a 100644
+index b579ef4..cb37dfb 100644
 --- a/include/rex/input/input_driver.h
 +++ b/include/rex/input/input_driver.h
-@@ -40,6 +40,11 @@ class InputDriver {
+@@ -25,6 +25,9 @@ namespace rex::input {
+ 
+ class InputSystem;
+ 
++// Whose button names and symbols a controller carries, for button prompts.
++enum class ControllerFamily { kNone, kXbox, kPlayStation, kNintendo, kSteamDeck, kOther };
++
+ class InputDriver {
+  public:
+   virtual ~InputDriver() = default;
+@@ -40,6 +43,25 @@ class InputDriver {
  
    virtual void OnWindowAvailable(rex::ui::Window* /*window*/) {}
  
@@ -275,11 +324,25 @@ index b579ef4..f94078a 100644
 +  // (SetControllerActivityCallback), e.g. to show matching button prompts.
 +  virtual bool IsController() const { return true; }
 +
++  // The controller's own state, whether or not the title may see it (is_active):
++  // for a title's dialogs, which block the guest's input while open.
++  virtual bool GetControllerState(uint32_t /*user_index*/, X_INPUT_STATE* /*out_state*/) {
++    return false;
++  }
++
++  // What kind of controller a user has (kNone without one).
++  virtual ControllerFamily GetControllerFamily(uint32_t /*user_index*/) {
++    return ControllerFamily::kNone;
++  }
++
++  // Test only: the buttons (X_INPUT_GAMEPAD_*) held on the simulated pad.
++  virtual void SetTestPadButtons(uint16_t /*buttons*/) {}
++
    void set_is_active_callback(std::function<bool()> is_active_callback) {
      is_active_callback_ = is_active_callback;
    }
 diff --git a/include/rex/input/input_system.h b/include/rex/input/input_system.h
-index 8f34d97..70c5d61 100644
+index 8f34d97..2336e48 100644
 --- a/include/rex/input/input_system.h
 +++ b/include/rex/input/input_system.h
 @@ -10,6 +10,7 @@
@@ -290,7 +353,7 @@ index 8f34d97..70c5d61 100644
  #include <memory>
  #include <vector>
  
-@@ -37,6 +38,31 @@ class InputSystem : public system::IInputSystem {
+@@ -37,6 +38,42 @@ class InputSystem : public system::IInputSystem {
    void AttachWindow(rex::ui::Window* window);
    void SetActiveCallback(std::function<bool()> callback);
  
@@ -319,10 +382,21 @@ index 8f34d97..70c5d61 100644
 +  // Whether any controller driver has a controller for any user.
 +  bool AnyControllerConnected();
 +
++  // A controller's own state (not the keyboard / mouse's), whether or not the
++  // guest may see it: a title's dialogs block guest input while open and still
++  // want the controller, of any make and in any slot. False without one.
++  bool GetControllerState(uint32_t user_index, X_INPUT_STATE* out_state);
++
++  // The kind of controller a user has, for button prompts.
++  ControllerFamily GetControllerFamily(uint32_t user_index);
++
++  // Test only: holds buttons on the simulated pad (sdl_test_pad).
++  void SetTestPadButtons(uint16_t buttons);
++
    X_RESULT GetCapabilities(uint32_t user_index, uint32_t flags, X_INPUT_CAPABILITIES* out_caps);
    X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state);
    X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration);
-@@ -46,6 +72,9 @@ class InputSystem : public system::IInputSystem {
+@@ -46,6 +83,9 @@ class InputSystem : public system::IInputSystem {
    rex::ui::Window* window_ = nullptr;
  
    std::vector<std::unique_ptr<InputDriver>> drivers_;
@@ -417,6 +491,63 @@ index c3e46cf..c825e1f 100644
                             X_INPUT_CAPABILITIES* out_caps) override;
    X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state) override;
 +  bool IsController() const override { return false; }
+   X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) override;
+   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags,
+                         X_INPUT_KEYSTROKE* out_keystroke) override;
+diff --git a/include/rex/input/sdl/sdl_input_driver.h b/include/rex/input/sdl/sdl_input_driver.h
+index 92bec81..d7bde7b 100644
+--- a/include/rex/input/sdl/sdl_input_driver.h
++++ b/include/rex/input/sdl/sdl_input_driver.h
+@@ -43,6 +43,9 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags,
+                         X_INPUT_KEYSTROKE* out_keystroke) override;
+   void OnWindowAvailable(rex::ui::Window* window) override;
++  bool GetControllerState(uint32_t user_index, X_INPUT_STATE* out_state) override;
++  ControllerFamily GetControllerFamily(uint32_t user_index) override;
++  void SetTestPadButtons(uint16_t buttons) override;
+ 
+  private:
+   struct ControllerState {
+@@ -51,6 +54,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+     X_INPUT_STATE state;
+     bool state_changed;
+     bool is_active;
++    ControllerFamily family;
+   };
+ 
+   enum class RepeatState {
+@@ -86,6 +90,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   bool TestSDLVersion() const;
+   void UpdateXCapabilities(ControllerState& state);
+   void QueueControllerUpdate();
++  void AttachTestPad();
+ 
+   rex::ui::Window* attached_window_ = nullptr;
+   bool sdl_events_initialized_;
+@@ -97,6 +102,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   std::mutex event_queue_mutex_;
+   std::vector<SDL_Event> pending_events_;
+   std::array<KeystrokeState, HID_SDL_USER_COUNT> keystroke_states_;
++  SDL_Joystick* test_pad_ = nullptr;
+ };
+ 
+ }  // namespace rex::input::sdl
+diff --git a/include/rex/input/xinput/xinput_input_driver.h b/include/rex/input/xinput/xinput_input_driver.h
+index 053b5f6..7977973 100644
+--- a/include/rex/input/xinput/xinput_input_driver.h
++++ b/include/rex/input/xinput/xinput_input_driver.h
+@@ -30,6 +30,14 @@ class XinputInputDriver final : public InputDriver {
+   X_RESULT GetCapabilities(uint32_t user_index, uint32_t flags,
+                            X_INPUT_CAPABILITIES* out_caps) override;
+   X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state) override;
++  bool GetControllerState(uint32_t user_index, X_INPUT_STATE* out_state) override {
++    return GetState(user_index, out_state) == X_ERROR_SUCCESS;
++  }
++  ControllerFamily GetControllerFamily(uint32_t user_index) override {
++    X_INPUT_STATE state = {};
++    return GetState(user_index, &state) == X_ERROR_SUCCESS ? ControllerFamily::kXbox
++                                                           : ControllerFamily::kNone;
++  }
    X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) override;
    X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags,
                          X_INPUT_KEYSTROKE* out_keystroke) override;
@@ -1000,6 +1131,90 @@ index fe62017..d13db67 100644
      worker_thread_.reset();
    }
  
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 46719f3..37ab163 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ 
+ #include <rex/assert.h>
+@@ -36,6 +37,43 @@ SDLAudioDriver::~SDLAudioDriver() {
+ }
+ 
+ bool SDLAudioDriver::Initialize() {
++  if (OpenDevice()) {
++    return true;
++  }
++  // No working audio output (none connected or enabled, or the audio service
++  // is off). A console always has one, so a title may take a refused client as
++  // fatal: Hexic HD quit as it started. Play on in silence instead, at the
++  // pace a real device would take the frames.
++  CloseDevice();
++  REXAPU_WARN("No usable audio output; continuing without sound");
++  silent_running_ = true;
++  silent_thread_ = std::thread([this]() { SilentThreadMain(); });
++  return true;
++}
++
++void SDLAudioDriver::SilentThreadMain() {
++  using clock = std::chrono::steady_clock;
++  constexpr auto kFrame = std::chrono::nanoseconds(1000000000ull * channel_samples_ / frame_frequency_);
++  auto next = clock::now() + kFrame;
++  std::unique_lock<std::mutex> guard(frames_mutex_);
++  while (silent_running_) {
++    silent_wake_.wait_until(guard, next, [this]() { return !silent_running_; });
++    if (!silent_running_) {
++      break;
++    }
++    next += kFrame;
++    if (next < clock::now()) {
++      next = clock::now() + kFrame;  // The PC slept: don't race to catch up.
++    }
++    if (!frames_queued_.empty()) {
++      frames_unused_.push(frames_queued_.front());
++      frames_queued_.pop();
++      semaphore_->Release(1, nullptr);
++    }
++  }
++}
++
++bool SDLAudioDriver::OpenDevice() {
+   // Prevent SDL from interfering with timer resolution (causes FPS drops)
+   SDL_SetHintWithPriority(SDL_HINT_TIMER_RESOLUTION, "0", SDL_HINT_OVERRIDE);
+ 
+@@ -130,7 +168,7 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+   }
+ }
+ 
+-void SDLAudioDriver::Shutdown() {
++void SDLAudioDriver::CloseDevice() {
+   if (sdl_stream_) {
+     SDL_DestroyAudioStream(sdl_stream_);
+     sdl_stream_ = nullptr;
+@@ -139,6 +177,18 @@ void SDLAudioDriver::Shutdown() {
+     SDL_QuitSubSystem(SDL_INIT_AUDIO);
+     sdl_initialized_ = false;
+   }
++}
++
++void SDLAudioDriver::Shutdown() {
++  CloseDevice();
++  if (silent_thread_.joinable()) {
++    {
++      std::unique_lock<std::mutex> guard(frames_mutex_);
++      silent_running_ = false;
++    }
++    silent_wake_.notify_all();
++    silent_thread_.join();
++  }
+   std::unique_lock<std::mutex> guard(frames_mutex_);
+   while (!frames_unused_.empty()) {
+     delete[] frames_unused_.top();
 diff --git a/src/core/clock.cpp b/src/core/clock.cpp
 index ae72b7a..ab7923d 100644
 --- a/src/core/clock.cpp
@@ -2415,7 +2630,7 @@ index a40436e..7fee1ce 100644
        shared_memory_->SetSystemPageBlocksValidWithGpuDataWritten();
      }
 diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
-index e132acb..6cf23e7 100644
+index e132acb..9f3e758 100644
 --- a/src/input/input_system.cpp
 +++ b/src/input/input_system.cpp
 @@ -13,6 +13,7 @@
@@ -2426,7 +2641,7 @@ index e132acb..6cf23e7 100644
  #include <rex/input/flags.h>
  #include <rex/input/input_driver.h>
  #include <rex/input/input_system.h>
-@@ -57,9 +58,33 @@ void InputSystem::SetActiveCallback(std::function<bool()> callback) {
+@@ -57,9 +58,53 @@ void InputSystem::SetActiveCallback(std::function<bool()> callback) {
    }
  }
  
@@ -2453,6 +2668,26 @@ index e132acb..6cf23e7 100644
 +  return false;
 +}
 +
++bool InputSystem::GetControllerState(uint32_t user_index, X_INPUT_STATE* out_state) {
++  for (auto& driver : drivers_) {
++    if (driver->IsController() && driver->GetControllerState(user_index, out_state)) return true;
++  }
++  return false;
++}
++
++ControllerFamily InputSystem::GetControllerFamily(uint32_t user_index) {
++  for (auto& driver : drivers_) {
++    if (!driver->IsController()) continue;
++    const ControllerFamily family = driver->GetControllerFamily(user_index);
++    if (family != ControllerFamily::kNone) return family;
++  }
++  return ControllerFamily::kNone;
++}
++
++void InputSystem::SetTestPadButtons(uint16_t buttons) {
++  for (auto& driver : drivers_) driver->SetTestPadButtons(buttons);
++}
++
  X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                        X_INPUT_CAPABILITIES* out_caps) {
    SCOPE_profile_cpu_f("hid");
@@ -2460,7 +2695,7 @@ index e132acb..6cf23e7 100644
  
    bool any_connected = false;
    for (auto& driver : drivers_) {
-@@ -76,10 +101,12 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
+@@ -76,10 +121,12 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
  
  X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
    SCOPE_profile_cpu_f("hid");
@@ -2473,7 +2708,7 @@ index e132acb..6cf23e7 100644
  
    for (auto& driver : drivers_) {
      X_INPUT_STATE state = {};
-@@ -87,6 +114,16 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -87,6 +134,16 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
      if (result != X_ERROR_DEVICE_NOT_CONNECTED) {
        any_connected = true;
      }
@@ -2490,7 +2725,7 @@ index e132acb..6cf23e7 100644
      if (result == X_ERROR_SUCCESS) {
        if (first_result) {
          merged = state;
-@@ -116,10 +153,26 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -116,10 +173,26 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
      }
    }
  
@@ -2517,7 +2752,7 @@ index e132acb..6cf23e7 100644
    if (out_state) {
      *out_state = merged;
    }
-@@ -128,6 +181,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -128,6 +201,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
  
  X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
    SCOPE_profile_cpu_f("hid");
@@ -2525,7 +2760,7 @@ index e132acb..6cf23e7 100644
  
    bool any_connected = false;
    for (auto& driver : drivers_) {
-@@ -145,18 +199,28 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
+@@ -145,18 +219,28 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
  X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
                                     X_INPUT_KEYSTROKE* out_keystroke) {
    SCOPE_profile_cpu_f("hid");
@@ -3115,6 +3350,163 @@ index cff5b1a..878898c 100644
 +}
 +
  }  // namespace rex::input::mnk
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index bdef585..118b011 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -10,6 +10,8 @@
+  */
+ 
+ #include <array>
++#include <cstdio>
++#include <cstring>
+ #include <filesystem>
+ 
+ #include <rex/assert.h>
+@@ -22,9 +24,48 @@
+ 
+ REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
+                       "Path to SDL gamecontroller mappings file");
++REXCVAR_DEFINE_STRING(sdl_test_pad, "", "Input",
++                      "Test-only: adds a simulated pad of this kind, as hex vendor:product "
++                      "(054C:0CE6 is a DualSense); empty = off");
+ 
+ namespace rex::input::sdl {
+ 
++namespace {
++
++// Whose symbols the controller carries. SDL names the real make behind Steam
++// Input's virtual pad where Steam tells it.
++ControllerFamily FamilyOf(SDL_Gamepad* gamepad) {
++  constexpr uint16_t kValve = 0x28DE, kSteamDeckPad = 0x1205;
++  const uint16_t vendor = SDL_GetGamepadVendor(gamepad);
++  const char* name = SDL_GetGamepadName(gamepad);
++  const char* on_deck = SDL_getenv("SteamDeck");
++  if (vendor == kValve &&
++      (SDL_GetGamepadProduct(gamepad) == kSteamDeckPad || (on_deck && on_deck[0] == '1'))) {
++    return ControllerFamily::kSteamDeck;
++  }
++  if (name && SDL_strstr(name, "Steam Deck")) {
++    return ControllerFamily::kSteamDeck;
++  }
++  switch (SDL_GetGamepadType(gamepad)) {
++    case SDL_GAMEPAD_TYPE_XBOX360:
++    case SDL_GAMEPAD_TYPE_XBOXONE:
++      return ControllerFamily::kXbox;
++    case SDL_GAMEPAD_TYPE_PS3:
++    case SDL_GAMEPAD_TYPE_PS4:
++    case SDL_GAMEPAD_TYPE_PS5:
++      return ControllerFamily::kPlayStation;
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
++      return ControllerFamily::kNintendo;
++    default:
++      return ControllerFamily::kOther;
++  }
++}
++
++}  // namespace
++
+ SDLInputDriver::SDLInputDriver(rex::ui::Window* window, size_t window_z_order)
+     : InputDriver(window, window_z_order),
+       sdl_events_initialized_(false),
+@@ -106,6 +147,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
+           }
+         }
+       }
++      AttachTestPad();
+       REXLOG_INFO("SDL input driver initialized successfully");
+     });
+   }
+@@ -201,6 +243,66 @@ X_RESULT SDLInputDriver::GetState(uint32_t user_index, X_INPUT_STATE* out_state)
+   return X_ERROR_SUCCESS;
+ }
+ 
++bool SDLInputDriver::GetControllerState(uint32_t user_index, X_INPUT_STATE* out_state) {
++  if (user_index >= HID_SDL_USER_COUNT || !attached_window_) {
++    return false;
++  }
++  // Pumped later, not here: a dialog asks while it is being drawn, and pumping
++  // the window's own events then could re-enter the drawing.
++  bool is_queued = false;
++  if (sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true)) {
++    attached_window_->app_context().CallInUIThreadDeferred([this]() {
++      SDL_PumpEvents();
++      sdl_pumpevents_queued_ = false;
++    });
++  }
++  auto guard = DrainAndLock();
++  auto controller = GetControllerState(user_index);
++  if (!controller) {
++    return false;
++  }
++  std::memcpy(out_state, &controller->state, sizeof(*out_state));
++  return true;
++}
++
++ControllerFamily SDLInputDriver::GetControllerFamily(uint32_t user_index) {
++  auto guard = DrainAndLock();
++  auto controller = GetControllerState(user_index);
++  return controller ? controller->family : ControllerFamily::kNone;
++}
++
++void SDLInputDriver::AttachTestPad() {
++  const std::string kind = REXCVAR_GET(sdl_test_pad);
++  unsigned vendor = 0, product = 0;
++  if (kind.empty() || std::sscanf(kind.c_str(), "%x:%x", &vendor, &product) != 2) {
++    return;
++  }
++  SDL_VirtualJoystickDesc desc;
++  SDL_INIT_INTERFACE(&desc);
++  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++  desc.vendor_id = static_cast<Uint16>(vendor);
++  desc.product_id = static_cast<Uint16>(product);
++  desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
++  desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
++  desc.name = "Simulated test pad";
++  const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
++  test_pad_ = id ? SDL_OpenJoystick(id) : nullptr;
++  REXLOG_INFO("SDL: simulated test pad {} {}", kind, test_pad_ ? "attached" : SDL_GetError());
++}
++
++void SDLInputDriver::SetTestPadButtons(uint16_t buttons) {
++  if (!test_pad_) {
++    return;
++  }
++  // X_INPUT_GAMEPAD_* bit of each SDL_GamepadButton.
++  static constexpr uint16_t kBits[] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0020, 0,
++                                       0x0010, 0x0040, 0x0080, 0x0100, 0x0200, 0x0001,
++                                       0x0002, 0x0004, 0x0008};
++  for (int i = 0; i < int(std::size(kBits)); ++i) {
++    SDL_SetJoystickVirtualButton(test_pad_, i, (buttons & kBits[i]) != 0);
++  }
++}
++
+ X_RESULT SDLInputDriver::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
+   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
+   if (user_index >= HID_SDL_USER_COUNT) {
+@@ -217,8 +319,9 @@ X_RESULT SDLInputDriver::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibrat
+   }
+ 
+ #if SDL_VERSION_ATLEAST(2, 0, 9)
+-  if (SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed, vibration->right_motor_speed,
+-                        0)) {
++  // (SDL 3 returns true on success, unlike SDL 2's 0.)
++  if (!SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed,
++                         vibration->right_motor_speed, 0)) {
+     return X_ERROR_FUNCTION_FAILED;
+   } else {
+     return X_ERROR_SUCCESS;
+@@ -473,6 +576,7 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
+   if (user_id >= 0) {
+     auto& state = controllers_.at(user_id);
+     state = {controller, {}};
++    state.family = FamilyOf(controller);
+     // XInput seems to start with packet_number = 1 .
+     state.state_changed = true;
+     UpdateXCapabilities(state);
 diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
 index 984b97d..2b4d03c 100644
 --- a/src/kernel/CMakeLists.txt
