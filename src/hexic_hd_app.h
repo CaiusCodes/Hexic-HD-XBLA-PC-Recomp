@@ -50,6 +50,7 @@
 #include "hexic_input_mode.h"
 #include "hexic_language.h"
 #include "hexic_mouse.h"
+#include "hexic_pad_icons.h"
 #include "hexic_player_names.h"
 #include "hexic_system_info.h"
 #include "hexic_title.h"
@@ -464,18 +465,20 @@ class HexicMenuInput {
       for (int i = 0; i < kCount; ++i) {
         if (held[i]) hexic_input_mode::NoteKeyboardMouse();
       }
-      XINPUT_STATE state{};
-      if (XInputGetState(0, &state) == ERROR_SUCCESS) {
-        const WORD b = state.Gamepad.wButtons;
-        constexpr SHORT kStick = 16000;
-        if (b != 0 || std::abs(state.Gamepad.sThumbLX) > kStick ||
-            std::abs(state.Gamepad.sThumbLY) > kStick) {
+    }
+    // (The simulated test pad drives a dialog without focus; nothing else does.)
+    if (focused || hexic_input_mode::g_test_pad) {
+      const hexic_input_mode::Pads pads = hexic_input_mode::ReadPads();
+      if (pads.connected) {
+        const uint16_t b = pads.buttons;
+        constexpr int kStick = 16000;
+        if (b != 0 || std::abs(int(pads.lx)) > kStick || std::abs(int(pads.ly)) > kStick) {
           hexic_input_mode::SetMode(hexic_input_mode::kController, "controller used in a dialog");
         }
-        held[kUp] |= (b & XINPUT_GAMEPAD_DPAD_UP) || state.Gamepad.sThumbLY > kStick;
-        held[kDown] |= (b & XINPUT_GAMEPAD_DPAD_DOWN) || state.Gamepad.sThumbLY < -kStick;
-        held[kLeft] |= (b & XINPUT_GAMEPAD_DPAD_LEFT) || state.Gamepad.sThumbLX < -kStick;
-        held[kRight] |= (b & XINPUT_GAMEPAD_DPAD_RIGHT) || state.Gamepad.sThumbLX > kStick;
+        held[kUp] |= (b & XINPUT_GAMEPAD_DPAD_UP) || pads.ly > kStick;
+        held[kDown] |= (b & XINPUT_GAMEPAD_DPAD_DOWN) || pads.ly < -kStick;
+        held[kLeft] |= (b & XINPUT_GAMEPAD_DPAD_LEFT) || pads.lx < -kStick;
+        held[kRight] |= (b & XINPUT_GAMEPAD_DPAD_RIGHT) || pads.lx > kStick;
         held[kConfirm] |= (b & XINPUT_GAMEPAD_A) != 0;
         held[kBack] |= (b & XINPUT_GAMEPAD_B) != 0;
         held[kAlt] |= (b & XINPUT_GAMEPAD_Y) != 0;
@@ -720,7 +723,8 @@ class HexicSignInHook : public rex::ui::ImGuiDialog {
 // and the A icon by "Next Page". The icons are vector shapes inside panels,
 // not clips of their own, so their stage positions (1280 x 720) are fixed
 // here per screen (hexic_mouse::g_screen, from the screen clip's label).
-// Each cap shows the first key bound to that button.
+// Each cap shows the first key bound to that button. A PlayStation, Nintendo or
+// Steam Deck pad gets its own icons in the same places (hexic_pad_icons.h).
 class HexicKeycapOverlay : public rex::ui::ImGuiDialog {
  public:
   // swapped_frames: the game frames the GPU has swapped in so far.
@@ -747,9 +751,10 @@ class HexicKeycapOverlay : public rex::ui::ImGuiDialog {
       DrawVersion(io);
       return;
     }
-    // The game's own pad icons while a controller is the device in use
+    // The game's own pad icons while an Xbox controller is the device in use
     // (hexic_input_mode.h: the last one used, following plugging in / out).
-    if (screen == hexic_mouse::kScreenOther || hexic_input_mode::UsingController()) return;
+    const bool pad = hexic_input_mode::UsingController();
+    if (screen == hexic_mouse::kScreenOther || (pad && !hexic_pad_icons::NeedsOwnIcons())) return;
     // The keys bound to each button (re-read once a second, after rebinding).
     if (now >= next_key_check_) {
       next_key_check_ = now + std::chrono::seconds(1);
@@ -793,6 +798,15 @@ class HexicKeycapOverlay : public rex::ui::ImGuiDialog {
     ImFont* font = HexicFonts::body ? HexicFonts::body : ImGui::GetFont();
     for (size_t i = 0; i < count; ++i) {
       const Cap& cap = caps[i];
+      if (pad) {
+        // Its icon on a dark disc that covers the game's.
+        static constexpr hexic_pad_icons::Icon kIcons[kKeyCount] = {hexic_pad_icons::kX, hexic_pad_icons::kA,
+                                                                    hexic_pad_icons::kStart, hexic_pad_icons::kB};
+        const ImVec2 centre(ox + cap.x * scale, oy + cap.y * scale);
+        dl->AddCircleFilled(centre, 22.0f * scale, hexic_pad_icons::kBacking, 40);
+        hexic_pad_icons::Draw(dl, kIcons[cap.key], centre, 38.0f * scale);
+        continue;
+      }
       const std::string& label = keys_[cap.key];
       // The pad icons are ~37 px across with their outline; cover them fully.
       const float h = 44.0f * scale;
@@ -942,6 +956,7 @@ class HexicHdApp : public rex::ReXApp {
       return;
     }
 
+    // (UTF-8: the exe's manifest makes that the process's code page.)
     std::string font_path_utf8 = font_path.string();
     ImFontConfig config;
     config.OversampleH = 3;
@@ -950,6 +965,7 @@ class HexicHdApp : public rex::ReXApp {
 
     HexicFonts::body = atlas->AddFontFromFileTTF(font_path_utf8.c_str(), 19.0f, &config);
     HexicFonts::heading = atlas->AddFontFromFileTTF(font_path_utf8.c_str(), 27.0f, &config);
+    hexic_pad_icons::LoadFonts(atlas);
   }
 
   // Register the PC settings dialog in place of the stubbed Xbox
@@ -1005,6 +1021,9 @@ class HexicHdApp : public rex::ReXApp {
     // the game reads g.xml after this, as it starts.
     auto* input_system =
         runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system()) : nullptr;
+    hexic_input_mode::g_test_pad = !rex::cvar::GetFlagByName("sdl_test_pad").empty();
+    hexic_input_mode::g_input.store(input_system, std::memory_order_release);
+    for (uint32_t user = 4; user-- > 0;) hexic_input_mode::NoteFamily(user);  // the first pad's wins
     const bool controller_at_start = hexic_title::ControllerConnected() ||
                                      (input_system && input_system->AnyControllerConnected());
     hexic_title::ApplyMenuText(hexic_paths::DataRoot() / "assets", controller_at_start);
@@ -1037,6 +1056,13 @@ class HexicHdApp : public rex::ReXApp {
                                        "alt", "reset", "prev", "next", "a", "start"};
         for (int i = 0; i < HexicMenuInput::kCount; ++i) {
           if (value == kNames[i]) HexicMenuInput::g_test_actions.fetch_or(1u << i);
+        }
+        return;
+      }
+      // SETTING=pad,<hex buttons>: held on the simulated pad (--sdl_test_pad) until pad,0.
+      if (name == "pad") {
+        if (auto* input = hexic_input_mode::g_input.load()) {
+          input->SetTestPadButtons(uint16_t(std::strtoul(value.c_str(), nullptr, 16)));
         }
         return;
       }
@@ -1660,11 +1686,11 @@ inline void PopDialogStyle() {
 inline ImFont* BodyFont() { return HexicFonts::body ? HexicFonts::body : ImGui::GetFont(); }
 inline float BodySize() { return HexicFonts::body ? 19.0f : ImGui::GetFontSize(); }
 
-// A line of dim help text, centered between x0 and x1.
+// A line of dim help text, centered between x0 and x1 ({A} and the like: the pad's icons).
 inline void DrawHint(ImDrawList* draw_list, float x0, float x1, float y, const char* text) {
-  ImVec2 size = BodyFont()->CalcTextSizeA(BodySize(), FLT_MAX, 0, text);
-  draw_list->AddText(BodyFont(), BodySize(), ImVec2(x0 + (x1 - x0 - size.x) * 0.5f, y), kTextDim,
-                     text);
+  using hexic_pad_icons::Line;
+  const float width = Line(draw_list, BodyFont(), BodySize(), ImVec2(0, 0), kTextDim, text, false);
+  Line(draw_list, BodyFont(), BodySize(), ImVec2(x0 + (x1 - x0 - width) * 0.5f, y), kTextDim, text, true);
 }
 
 }  // namespace hexic_ui
@@ -2042,11 +2068,11 @@ inline void HexicSettingsDialog::OnDraw(ImGuiIO& io) {
     const bool pad = hexic_input_mode::UsingController();
     const char* hints =
         category_ == kControls
-            ? (pad ? "LB / RB  Category    A  Change    Y  Add    X  Reset    B  Back"
+            ? (pad ? "{LB} {RB}  Category     {A}  Change     {Y}  Add     {X}  Reset     {B}  Back"
                    : "Q / E  Category    Enter  Change    Tab  Add    Backspace  Reset    Esc  Back")
-            : (pad ? "LB / RB  Category      D-pad  Change      A  Open      B  Back"
+            : (pad ? "{LB} {RB}  Category      D-pad  Change      {A}  Open      {B}  Back"
                    : "Q / E  Category      Arrows  Change      Enter  Open      Esc  Back");
-    Text(dl, font, 15.0f, ImVec2(content_x + 8.0f, end.y - 46.0f), kFaint, hints);
+    hexic_pad_icons::Line(dl, font, 15.0f, ImVec2(content_x + 8.0f, end.y - 46.0f), kFaint, hints, true);
 
     if (confirm) Activate(item_);
     if (close) {
@@ -2233,7 +2259,7 @@ inline void HexicNameEntryDialog::OnDraw(ImGuiIO& io) {
     DrawHint(draw_list, window_pos.x, window_end.x, hints_y, "Shown on High Scores. Up to 15 characters.");
     DrawHint(draw_list, window_pos.x, window_end.x, hints_y + 26.0f,
              hexic_input_mode::UsingController()
-                 ? "A  Type     X  Delete     Y  Shift     START  Save     B  Cancel"
+                 ? "{A}  Type     {X}  Delete     {Y}  Shift     {START}  Save     {B}  Cancel"
                  : "Type or click     Enter  Save     Esc  Cancel     Backspace  Delete");
 
     const bool save = done || input_.Pressed(HexicMenuInput::kStart) ||
@@ -2386,7 +2412,7 @@ inline void HexicUpdateDialog::OnDraw(ImGuiIO& io) {
     // Hints for the device in use (no pad glyphs on keyboard and mouse).
     if (count) {
       DrawHint(dl, o.x, end.x, o.y + hint_top,
-               hexic_input_mode::UsingController() ? "A  Select        B  Back"
+               hexic_input_mode::UsingController() ? "{A}  Select        {B}  Back"
                                                    : "Enter / Click  Select        Esc / Right click  Back");
     }
 
@@ -2451,14 +2477,12 @@ inline void HexicControlsPanel::FinishCapture(const std::string& notice) {
 inline void HexicControlsPanel::TickCapture(bool focused, HexicMenuInput& input) {
   const auto now = std::chrono::steady_clock::now();
   const bool expired = now > capture_deadline_;
-  XINPUT_STATE pad{};
-  const bool pad_connected = XInputGetState(0, &pad) == ERROR_SUCCESS;
+  const hexic_input_mode::Pads pads = hexic_input_mode::ReadPads();
   auto any_input_down = [&]() {
     for (int vk = 1; vk < 255; ++vk) {
       if (GetAsyncKeyState(vk) & 0x8000) return true;
     }
-    return pad_connected && (pad.Gamepad.wButtons != 0 || pad.Gamepad.bLeftTrigger > 30 ||
-                             pad.Gamepad.bRightTrigger > 30);
+    return pads.buttons != 0 || pads.left_trigger > 30 || pads.right_trigger > 30;
   };
 
   if (capture_ == kCaptureWaitRelease) {
@@ -2479,7 +2503,7 @@ inline void HexicControlsPanel::TickCapture(bool focused, HexicMenuInput& input)
     const bool click = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) ||
                        (GetAsyncKeyState(VK_MBUTTON) & 0x8000);
     if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) || click ||
-        (pad_connected && (pad.Gamepad.wButtons & XINPUT_GAMEPAD_B))) {
+        (pads.buttons & XINPUT_GAMEPAD_B)) {
       FinishCapture("");
       return;
     }

@@ -28,6 +28,9 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "hexic_files.h"
+#include "hexic_input_mode.h"
+
 REXCVAR_DECLARE(std::string, hexic_language);
 
 namespace hexic_language {
@@ -397,9 +400,14 @@ inline int ApplyTranslation(std::string& xml, const Translation& t, bool control
   }
   for (int i = 0; i < t.prompt_count; ++i) {
     const Prompt& p = t.prompts[i];
-    const char* want = controller ? p.pad : p.keys;
-    const char* other = controller ? p.keys : p.pad;
-    const bool ok = p.whole ? set_whole(p.element, want) : swap_phrase(p.element, other, want);
+    const std::string want =
+        controller ? hexic_input_mode::ButtonNames(p.pad, hexic_input_mode::Family(), t.code) : p.keys;
+    bool ok = p.whole ? set_whole(p.element, want) : swap_phrase(p.element, p.keys, want);
+    if (!p.whole) {  // the pad's prompt, in any wording an earlier start left
+      for (auto other : hexic_input_mode::kWordings) {
+        ok |= swap_phrase(p.element, hexic_input_mode::ButtonNames(p.pad, other, t.code), want);
+      }
+    }
     if (!ok) {
       ++missed;
       REXLOG_WARN("[language] {}_g.xml: no match for {}", t.code, p.element);
@@ -421,10 +429,7 @@ inline void ApplyTranslations(const std::filesystem::path& assets, bool controll
     std::string xml = buffer.str();
     bool changed = false;
     const int missed = ApplyTranslation(xml, t, controller, &changed);
-    if (changed) {
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      out.write(xml.data(), static_cast<std::streamsize>(xml.size()));
-    }
+    if (changed && !hexic_files::Replace(path, xml)) continue;
     if (changed || missed) {
       REXLOG_INFO("[language] {}_g.xml: PC wording {}{}", t.code, changed ? "applied" : "already applied",
                   missed ? fmt::format(", {} rule(s) unmatched", missed) : std::string());

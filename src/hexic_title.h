@@ -24,6 +24,9 @@
 
 #include <rex/logging.h>
 
+#include "hexic_files.h"
+#include "hexic_input_mode.h"
+
 namespace hexic_title {
 
 constexpr uint32_t kActivePadSlot = 0x9226FCA4;
@@ -41,14 +44,12 @@ inline bool ControllerConnected() {
 // once, at start): the title prompt to suit the input present now, and PC
 // wording added after the launcher's import-time relabels, so installs
 // imported earlier get it too. Every change is a no-op once applied.
+// The pad's prompts name its own buttons (hexic_input_mode::ButtonNames).
 inline void ApplyMenuText(const std::filesystem::path& assets, bool controller) {
   struct Replacement {
     const char* from;
     const char* to;
   };
-  const Replacement kPrompt = controller
-      ? Replacement{">Press any key to continue.<", ">Press A to continue.<"}
-      : Replacement{">Press A to continue.<", ">Press any key to continue.<"};
   static const Replacement kWording[] = {
       // The game's own Options screen, so it doesn't read like Settings.
       {">Options</text>", ">Game Options</text>"},
@@ -61,6 +62,7 @@ inline void ApplyMenuText(const std::filesystem::path& assets, bool controller) 
   // Pad wording and its keyboard and mouse form, swapped to suit the input
   // present at start (the tutorial cards and the save error messages).
   static const Replacement kPadText[] = {
+      {">Press A to continue.<", ">Press any key to continue.<"},
       {"Press A to rotate the group clockwise, or press X to rotate it counterclockwise. "
        "Or, pull either trigger to rotate the pieces.",
        "Press E or left click to rotate the group clockwise, or press Q or right click to "
@@ -80,24 +82,26 @@ inline void ApplyMenuText(const std::filesystem::path& assets, bool controller) 
   in.close();
   std::string text = buffer.str();
   bool changed = false;
-  auto replace = [&](const Replacement& r) {
-    for (size_t at = text.find(r.from); at != std::string::npos; at = text.find(r.from, at)) {
-      text.replace(at, std::strlen(r.from), r.to);
-      at += std::strlen(r.to);
+  auto replace = [&](const std::string& from, const std::string& to) {
+    if (from == to) return;
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at)) {
+      text.replace(at, from.size(), to);
+      at += to.size();
       changed = true;
     }
   };
-  replace(kPrompt);
-  for (const Replacement& r : kWording) replace(r);
-  for (const Replacement& r : kOffline) replace(r);
+  for (const Replacement& r : kWording) replace(r.from, r.to);
+  for (const Replacement& r : kOffline) replace(r.from, r.to);
+  const auto family = hexic_input_mode::Family();
   for (const Replacement& r : kPadText) {
-    replace(controller ? Replacement{r.to, r.from} : r);
+    const std::string want = controller ? hexic_input_mode::ButtonNames(r.from, family, "en") : r.to;
+    replace(r.to, want);
+    for (auto other : hexic_input_mode::kWordings) replace(hexic_input_mode::ButtonNames(r.from, other, "en"), want);
   }
-  if (!changed) return;
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out.write(text.data(), static_cast<std::streamsize>(text.size()));
+  if (!changed || !hexic_files::Replace(path, text)) return;
   REXLOG_INFO("[title] menu text updated; prompt: {}",
-              controller ? "Press A to continue." : "Press any key to continue.");
+              controller ? hexic_input_mode::ButtonNames("Press A to continue.", family, "en")
+                         : "Press any key to continue.");
 }
 
 // Any key, or a mouse click in the game window, while the title screen shows

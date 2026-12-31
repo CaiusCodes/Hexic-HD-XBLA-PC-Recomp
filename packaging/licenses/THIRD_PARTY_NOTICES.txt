@@ -23,6 +23,11 @@ import and the button that starts the game):
   project in the shape of Mark Adler's public reference decoder "puff" (zlib
   licence, zlib.net). No zlib code or library is linked.
 
+Artwork compiled into resources\runtime\hexic_hd.exe
+----------------------------------------------------
+Input Prompts by Kenney (kenney.nl)  CC0 1.0   Kenney-Input-Prompts-License.txt
+  The controller button icons (Xbox, PlayStation, Nintendo Switch, Steam Deck).
+
 Libraries compiled into rexruntime.dll / rexgpu-xenos.dll
 ---------------------------------------------------------
 SDL 3                                zlib      LICENSE-SDL3.txt

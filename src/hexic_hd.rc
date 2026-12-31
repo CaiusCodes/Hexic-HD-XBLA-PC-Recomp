@@ -2,3 +2,10 @@
 // the window, so this one shows on the title bar and the taskbar.
 // The icon is original artwork drawn by packaging/Make-Icon.ps1.
 1 ICON "../packaging/hexic_hd.ico"
+
+// Controller button icons: Kenney's Input Prompts 1.5A (CC0, www.kenney.nl), used
+// by src/hexic_pad_icons.h. Licence: packaging/licenses/Kenney-Input-Prompts-License.txt.
+PROMPTS_XBOX RCDATA "../res/prompts/xbox_series.ttf"
+PROMPTS_PLAYSTATION RCDATA "../res/prompts/playstation_series.ttf"
+PROMPTS_SWITCH RCDATA "../res/prompts/nintendo_switch.ttf"
+PROMPTS_DECK RCDATA "../res/prompts/steam_deck.ttf"
