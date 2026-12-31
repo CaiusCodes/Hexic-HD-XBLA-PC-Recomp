@@ -9,6 +9,8 @@ emulator required.
 
 **Free and open-source.**
 
+<a href="https://recomplauncher.com/game/hexic-hd-xbla-pc-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Like the recomp and want to support future projects? You can tip me on
 [Ko-fi](https://ko-fi.com/caiuscodes).
 
