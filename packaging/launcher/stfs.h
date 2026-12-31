@@ -41,13 +41,15 @@ class Package {
   uint64_t total_file_bytes() const;
 
   // Streams a file's data to sink in pieces of at most 4 KB. Stops (and
-  // returns false) when sink returns false or the block chain is damaged.
+  // returns false) when sink returns false, or when the block chain or a
+  // block's data is damaged (each block is checked against its hash).
   bool Read(const Entry& entry, const std::function<bool(const uint8_t*, size_t)>& sink,
             std::wstring* error) const;
 
  private:
   uint64_t BlockToAddress(uint32_t block) const;
   bool NextBlock(uint32_t block, uint32_t* next) const;
+  bool BlockIntact(uint32_t block) const;  // against its SHA-1 in the hash table
 
   void* file_ = nullptr;
   void* mapping_ = nullptr;

@@ -24,6 +24,7 @@
 #include "stfs.h"
 
 #include <windows.h>
+#include <bcrypt.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -93,6 +94,21 @@ bool Package::NextBlock(uint32_t block, uint32_t* next) const {
   if (value >= 0xFFFFFF || value == 0xFFFFFE) return false;
   *next = value;
   return true;
+}
+
+bool Package::BlockIntact(uint32_t block) const {
+  const uint64_t at = BlockToAddress(block);
+  if (at + 0x1000 > size_) return true;  // the file's last block, stored short: nothing to compare
+  uint8_t hash[20] = {};
+  if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, const_cast<uint8_t*>(data_ + at), 0x1000, hash, sizeof(hash)) != 0)
+    return true;  // no SHA-1 from Windows: read on unchecked, as before
+  // Packages of the kind with two copies of each hash table: either may be the current one.
+  const uint64_t table = (Level0HashBlock(block, shift_) << 12) + first_hash_table_;
+  for (int copy = 0; copy <= shift_; ++copy) {
+    const uint64_t record = table + uint64_t(copy) * 0x1000 + uint64_t(block % 0xAA) * 0x18;
+    if (record + 0x18 <= size_ && memcmp(data_ + record, hash, sizeof(hash)) == 0) return true;
+  }
+  return false;
 }
 
 bool Package::Open(const std::wstring& path, std::wstring* error) {
@@ -216,6 +232,10 @@ bool Package::Read(const Entry& entry, const std::function<bool(const uint8_t*, 
     const size_t take = static_cast<size_t>(std::min<uint64_t>(remaining, 0x1000));
     if (at + take > size_) {
       *error = L"The package ends early. It may be incomplete or damaged.";
+      return false;
+    }
+    if (!BlockIntact(block)) {
+      *error = L"This package is damaged (in " + entry.path + L"). Copy it from your Xbox 360 again.";
       return false;
     }
     if (!sink(data_ + at, take)) return false;
